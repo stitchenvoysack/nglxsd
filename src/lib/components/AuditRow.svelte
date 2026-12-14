@@ -1,0 +1,145 @@
+<script lang="ts">
+  import IconCheckmark from '@lucide/svelte/icons/check';
+  import IconClock from '@lucide/svelte/icons/clock';
+  import IconEyeOff from '@lucide/svelte/icons/eye-off';
+  import IconFolderArrowRight from '@lucide/svelte/icons/folder-input';
+  import IconPin from '@lucide/svelte/icons/pin';
+  import IconDelete from '@lucide/svelte/icons/trash-2';
+
+  import { undoAuditEntry } from '$lib/api/triage';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { i18n } from '$lib/i18n/i18n.svelte';
+  import { notifications } from '$lib/stores/notifications.svelte';
+  import type { AuditEntry } from '$lib/types';
+  import { cn } from '$lib/utils';
+  import { formatBytes, formatDate, getErrorMessage } from '$lib/utils/format';
+
+  let { entry } = $props<{ entry: AuditEntry }>();
+  let busy = $state(false);
+
+  async function undo() {
+    busy = true;
+    try {
+      await undoAuditEntry(entry.id);
+    } catch (reason) {
+      notifications.error(getErrorMessage(reason, i18n.t('audit.errorUndo')));
+    } finally {
+      busy = false;
+    }
+  }
+
+  let undoAvailable = $derived(entry.undo_status === 'Available');
+
+  // Derive undo status explanation
+  let statusText = $derived.by(() => {
+    const status = entry.undo_status;
+    if (typeof status === 'string') {
+      return status;
+    }
+    if ('Unavailable' in status) {
+      return status.Unavailable.reason;
+    }
+    if ('Failed' in status) {
+      return status.Failed.reason;
+    }
+    return 'Unknown';
+  });
+
+  function getActionColors(kind: string) {
+    switch (kind) {
+      case 'Trash':
+        return 'bg-destructive/10 text-destructive';
+      case 'Move':
+        return 'bg-secondary text-secondary-foreground';
+      case 'Pin':
+        return 'bg-success/10 text-success';
+      case 'Snooze':
+        return 'bg-warning/10 text-warning';
+      case 'Ignore':
+        return 'bg-muted text-muted-foreground';
+      default:
+        return 'bg-secondary text-secondary-foreground';
+    }
+  }
+</script>
+
+<Card.Root>
+  <Card.Header class="items-center">
+    <div class="flex items-start gap-3 min-w-0 flex-1">
+      <!-- Action icon badge -->
+      <div class={cn('flex shrink-0 rounded-lg p-2.5', getActionColors(entry.action_kind))}>
+        {#if entry.action_kind === 'Trash'}
+          <IconDelete class="size-5" />
+        {:else if entry.action_kind === 'Move'}
+          <IconFolderArrowRight class="size-5" />
+        {:else if entry.action_kind === 'Pin'}
+          <IconPin class="size-5" />
+        {:else if entry.action_kind === 'Snooze'}
+          <IconClock class="size-5" />
+        {:else}
+          <IconEyeOff class="size-5" />
+        {/if}
+      </div>
+
+      <!-- Info details -->
+      <div class="min-w-0 flex flex-1 flex-col gap-0.5">
+        <div class="flex items-center gap-2">
+          <Card.Title class="text-sm font-semibold tracking-tight">
+            {entry.file_name}
+          </Card.Title>
+          <Badge variant="secondary">
+            {entry.action_kind}
+          </Badge>
+        </div>
+        <Card.Description class="text-xs truncate" title={entry.source_path}>
+          {i18n.t('audit.source', { path: entry.source_path })}
+        </Card.Description>
+        {#if entry.destination_path}
+          <Card.Description class="text-xs truncate" title={entry.destination_path}>
+            {i18n.t('audit.destLabel', { path: entry.destination_path })}
+          </Card.Description>
+        {/if}
+        <div class="flex items-center gap-2 pt-1 text-[10px] text-muted-foreground">
+          <span>{i18n.t('audit.size', { size: formatBytes(entry.size_bytes) })}</span>
+          <span>•</span>
+          <span>{formatDate(entry.timestamp)}</span>
+          {#if entry.rule_name}
+            <span>•</span>
+            <span class="font-medium text-foreground">
+              {i18n.t('audit.rule', { name: entry.rule_name })}
+            </span>
+          {/if}
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Undo Action -->
+    <Card.Action
+      class="flex flex-col items-end gap-1 flex-shrink-0 self-stretch sm:self-center justify-between sm:justify-center"
+    >
+      {#if undoAvailable}
+        <Button variant="outline" onclick={undo} disabled={busy}>
+          {#if busy}
+            {i18n.t('audit.undoing')}
+          {:else}
+            {i18n.t('audit.undo')}
+          {/if}
+        </Button>
+      {:else if entry.undo_status === 'Completed'}
+        <Badge variant="secondary">
+          <IconCheckmark data-icon="inline-start" />
+          {i18n.t('audit.undone')}
+        </Badge>
+      {:else}
+        <span
+          class="text-[10px] max-w-[150px] text-right text-muted-foreground italic truncate"
+          title={statusText}
+        >
+          {statusText}
+        </span>
+      {/if}
+    </Card.Action>
+  </Card.Header>
+</Card.Root>
